@@ -49,10 +49,13 @@ function inlineProbes(data) {
 }
 
 function guessed(table) {
+  const band = table.approved_band;
+  const inApprovedBand = hz => !band || (hz >= band[0] && hz <= band[1]);
   const limits = table.channels.flatMap(row => row.bands.flatMap(([lo, hi]) => [
     lo, Math.floor((hi + lo) / 2), hi,
   ]));
-  const possible = unique(limits.concat([250, 500, 1000])).filter(hz => hz < table.rate / 2 && roundUp(table.rate,hz) <= 300);
+  const possible = unique(limits.concat([250, 500, 1000]))
+    .filter(hz => hz < table.rate / 2 && roundUp(table.rate, hz) <= 300 && inApprovedBand(hz));
   return possible.slice(0, 3).map(hz => hz + ' ' + Math.min(300, Math.max(1, Math.floor(32 / roundUp(table.rate,hz))) * roundUp(table.rate,hz)) +
     ' 0.15').join('\n');
 }
@@ -80,7 +83,12 @@ export function portableDesk(root, context) {
     const desired = next.table;
     const overview = box(metric('来源', desired.session + ' / 第 ' + desired.revision + ' 稿'),
       metric('采样率', desired.rate + ' Hz'), metric('已校对文件', next.attachments.length));
-    const details = [overview, table(['端子', '极性', '新增样本', '新增 ms', '启用频率 Hz'], normalized(desired))];
+    const details = [overview];
+    if (desired.approved_band) {
+      details.push(box(badge('限频表 · 核准频段 ' + desired.approved_band.join('–') + ' Hz', 'limited')),
+        el('p', '这是另发的限频表：离线探针超出核准频段时会被服务端明确拒绝（不会静默截断，也不会把缺测当零）。'));
+    }
+    details.push(table(['端子', '极性', '新增样本', '新增 ms', '启用频率 Hz'], normalized(desired)));
     if (next.attachments.length) {
       details.push(badge('包内哈希一致', 'ok'), el('p', '原发放核对 ' + next.report.seats + ' 席、' +
         next.report.probe_checks + ' 个探针点，带 ' + next.notes + ' 条交接笔记。'),
@@ -105,7 +113,17 @@ export function portableDesk(root, context) {
       releaseAudio();
       save.hidden = true;
       try {
-        const payload = { table: desired, probes: inlineProbes(probes.value) };
+        const parsedProbes = inlineProbes(probes.value);
+        if (desired.approved_band) {
+          const [lo, hi] = desired.approved_band;
+          const outside = parsedProbes.filter(probe => probe.hz < lo || probe.hz > hi);
+          if (outside.length) {
+            banner(note, '探针 ' + outside.map(probe => probe.hz).join('、') +
+              ' Hz 超出核准频段 ' + lo + '–' + hi + ' Hz，已在提交前阻止；请改用频段内探针，或换用完整频带表。', true);
+            return;
+          }
+        }
+        const payload = { table: desired, probes: parsedProbes };
         const [work, audioData] = await Promise.all([
           api('/desk/offline/workbook', payload),
           api('/desk/offline/render', { ...payload, output: pick.value || null }, 'blob'),

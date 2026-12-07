@@ -17,7 +17,19 @@ CREATE TABLE IF NOT EXISTS revisions (
     released_table TEXT,
     PRIMARY KEY (session, number)
 );
+CREATE TABLE IF NOT EXISTS limited_tables (
+    session TEXT NOT NULL REFERENCES sessions(id),
+    revision INTEGER NOT NULL,
+    band TEXT NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (session, revision, band),
+    FOREIGN KEY (session, revision) REFERENCES revisions(session, number)
+);
 """
+
+
+def band_key(band):
+    return f"{band[0]}-{band[1]}"
 
 
 class Missing(LookupError):
@@ -96,3 +108,24 @@ class Store:
                 "UPDATE revisions SET released_table = ? WHERE session = ? AND number = ? AND released_table IS NULL",
                 (encode(table), sid, number),
             )
+
+    def add_limited_table(self, sid, number, key, body):
+        with self.connection() as db:
+            db.execute("INSERT OR IGNORE INTO limited_tables VALUES (?, ?, ?, ?)",
+                       (sid, number, key, body))
+
+    def limited_table(self, sid, number, key):
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT body FROM limited_tables WHERE session = ? AND revision = ? AND band = ?",
+                (sid, number, key),
+            ).fetchone()
+        return row[0] if row is not None else None
+
+    def limited_bands(self, sid, number):
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT band FROM limited_tables WHERE session = ? AND revision = ? ORDER BY band",
+                (sid, number),
+            ).fetchall()
+        return [row[0] for row in rows]

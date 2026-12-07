@@ -11,7 +11,8 @@ from toneproof.audition.reports import report_summary, seat_point, vector_rows
 from toneproof.calibration.workbench import defaults, electrical, ordinary_bands
 from toneproof.exchange.paperwork import console_archive, evaluation_sheet, measurement_sheet, seat_csv
 from toneproof.measurement import Invalid
-from toneproof.measurement.diagnostics import extrema_by_output, inspect_response, overview, seat_at
+from toneproof.measurement.diagnostics import (coverage_overview, extrema_by_output,
+                                               inspect_response, overview, seat_at)
 from toneproof.measurement.sheets import probe_manifest, response_csv
 from toneproof.measurement.survey import prepare_survey, survey_defaults
 from toneproof.exchange.survey import seat_cards, survey_print
@@ -29,7 +30,7 @@ ASSETS = {
        ("app", "ui", "measure", "calibrate", "reports", "listen", "handover", "graphics", "offline", "survey", "paired")},
 }
 SURVEY = re.compile(r"/desk/sessions/([a-z][a-z0-9-]{0,31})/(fieldwork|fieldwork-print|fieldwork-cards)")
-CAPTURE = re.compile(r"/desk/sessions/([a-z][a-z0-9-]{0,31})/(overview|impulse|spread|base-plan|intake[.]html|sequence[.]json|taps[.]csv|transfer[.]csv)")
+CAPTURE = re.compile(r"/desk/sessions/([a-z][a-z0-9-]{0,31})/(overview|impulse|spread|base-plan|intake[.]html|sequence[.]json|taps[.]csv|transfer[.]csv|coverage)")
 WORK = re.compile(r"/desk/sessions/([a-z][a-z0-9-]{0,31})/revisions/([1-9][0-9]{0,17})/(report|vector|meter|paired|log|close|handover[.]html|seats[.]csv|release[.]zip)")
 DOC = re.compile(r"/desk/examples/(session|draft|corrected)[.]json")
 
@@ -58,6 +59,8 @@ def handle_capture(handler, sid, action):
     session = handler.server.store.session(sid)
     if action == "overview":
         handler.send_json(200, overview(session))
+    elif action == "coverage":
+        handler.send_json(200, coverage_overview(session))
     elif action == "spread":
         handler.send_json(200, {"outputs": extrema_by_output(session)})
     elif action == "sequence.json":

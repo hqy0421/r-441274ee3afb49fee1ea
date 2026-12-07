@@ -35,12 +35,17 @@ def report_summary(report):
         failed = [row["hz"] for row in points if not row["pass"]]
         if failed:
             failures.extend({"seat": seat["id"], "hz": hz} for hz in failed)
+        gaps = [{"hz": point["hz"], "output": output}
+                for point in points for output in point.get("gap_outputs", [])]
         seats.append({
             "seat": seat["id"], "probes": len(points), "fails": failed,
+            "gaps": gaps,
             "worst_hz": worst["hz"], "worst_margin": worst["error"] - worst["tolerance"],
         })
+    gaps = report.get("gaps", [])
     return {
         "count": count, "seats": seats, "outliers": failures, "worst": maximum,
+        "gaps": gaps, "gap_count": len(gaps),
         "pass": report["pass"],
     }
 

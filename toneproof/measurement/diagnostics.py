@@ -58,16 +58,40 @@ def inspect_response(session, seat_id, output):
     seat = seat_at(session, seat_id)
     response = response_at(seat, output)
     impulses = response["taps"]
+    reliable = response.get("reliable") or [20, (rate - 1) // 2]
     transfers = []
     for probe in session["probes"]:
         hz = probe["hz"]
         gain = transfer(impulses, hz, rate)
         transfers.append({"hz": hz, "magnitude": abs(gain), "angle": round_phase(gain),
-                          "real": gain.real, "imag": gain.imag})
+                          "real": gain.real, "imag": gain.imag,
+                          "covered": reliable[0] <= hz <= reliable[1]})
     return {
         "seat": seat_id, "output": output, "rate": rate, "taps": impulses,
-        "metrics": impulse_summary(impulses, rate), "transfer": transfers,
-        "reference": seat["reference"],
+        "reliable": reliable, "metrics": impulse_summary(impulses, rate),
+        "transfer": transfers, "reference": seat["reference"],
+    }
+
+
+def coverage_overview(session):
+    """Reliable band for every seat-output cell, using only that cell's record."""
+    rate = session["rate"]
+    cells = []
+    for seat in session["seats"]:
+        for response in seat["responses"]:
+            reliable = response.get("reliable") or [20, (rate - 1) // 2]
+            cells.append({
+                "seat": seat["id"], "output": response["output"], "reliable": reliable,
+                "probes": [
+                    {"hz": probe["hz"], "covered": reliable[0] <= probe["hz"] <= reliable[1]}
+                    for probe in session["probes"]
+                ],
+            })
+    return {
+        "session": session["id"], "rate": rate,
+        "seats": [seat["id"] for seat in session["seats"]],
+        "outputs": session["outputs"], "probe_hz": [probe["hz"] for probe in session["probes"]],
+        "cells": cells,
     }
 
 
@@ -82,10 +106,12 @@ def overview(session):
     for seat in session["seats"]:
         for response in seat["responses"]:
             metrics = impulse_summary(response["taps"], rate)
+            reliable = response.get("reliable") or [20, (rate - 1) // 2]
             summary["cells"] += 1
             summary["taps"] += metrics["taps"]
             summary["silent"] += not metrics["nonzero"]
-            matrix.append({"seat": seat["id"], "output": response["output"], **metrics})
+            matrix.append({"seat": seat["id"], "output": response["output"],
+                           "reliable": reliable, **metrics})
     return {
         "session": session["id"], "outputs": session["outputs"], "rate": rate,
         "seats": [seat["id"] for seat in session["seats"]], "probes": probes,

@@ -67,6 +67,56 @@ def read_probes(raw, rate):
     return probes
 
 
+def read_interval_pair(raw, rate, label):
+    """Validate one inclusive [lower, upper] frequency band."""
+    if not isinstance(raw, list) or len(raw) != 2 or type(raw[0]) is not int or type(raw[1]) is not int:
+        raise Invalid(f"{label} must be an inclusive [lower, upper] frequency pair")
+    lo = integer(raw[0], 20, (rate - 1) // 2, f"{label} lower edge")
+    hi = integer(raw[1], lo, (rate - 1) // 2, f"{label} upper edge")
+    return [lo, hi]
+
+
+def read_reliable(raw, rate):
+    """Reliable capture band recorded for one seat-output cell.
+
+    The canonical spelling is one inclusive pair ``[lo, hi]``.  A single
+    wrapped interval list ``[[lo, hi]]`` is accepted for callers that spell
+    bands as interval lists.  The band belongs to this exact seat/output
+    response and is never inherited from another terminal.
+    """
+    if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list):
+        return read_interval_pair(raw[0], rate, "reliable band")
+    return read_interval_pair(raw, rate, "reliable band")
+
+
+def reliable_default(rate):
+    return [20, (rate - 1) // 2]
+
+
+def read_band_request(raw, rate):
+    """Accept a limited-table request as {"band": [lo, hi]}, an approved-band
+    alias, or a bare [lo, hi] pair."""
+    if isinstance(raw, list):
+        return read_interval_pair(raw, rate, "specified frequency band")
+    if isinstance(raw, dict):
+        keys = set(raw)
+        if keys - {"band", "approved_band"} or not (("band" in raw) ^ ("approved_band" in raw)):
+            raise Invalid("limited table request needs exactly one band: [lower, upper]")
+        key = "band" if "band" in raw else "approved_band"
+        return read_interval_pair(raw[key], rate, "specified frequency band")
+    raise Invalid("limited table request needs a [lower, upper] frequency band")
+
+
+def read_band_text(text, rate):
+    """Parse a query-string band such as ``250-500``, ``250,500`` or ``[250 500]``."""
+    if not isinstance(text, str):
+        raise Invalid("limited table download needs ?band=lower-upper")
+    numbers = re.findall(r"\d+", text)
+    if len(numbers) != 2:
+        raise Invalid("band query must contain a lower and upper frequency")
+    return read_interval_pair([int(numbers[0]), int(numbers[1])], rate, "approved band")
+
+
 def read_session(raw):
     record(raw, "id rate outputs probes seats", "measurement")
     sid = identifier(raw["id"])
@@ -88,7 +138,10 @@ def read_session(raw):
 def read_responses(raw, outputs, rate):
     responses = []
     for row in items(raw, len(outputs), "seat responses"):
-        record(row, "output taps", "response")
+        if not isinstance(row, dict) or set(row) - {"output", "taps", "reliable"}:
+            raise Invalid("response requires output and taps; reliable is an optional [lo, hi] band")
+        if "output" not in row or "taps" not in row:
+            raise Invalid("response requires exactly output and taps")
         taps = []
         for tap in items(row["taps"], 24, "impulse response"):
             record(tap, "at gain", "tap")
@@ -97,7 +150,11 @@ def read_responses(raw, outputs, rate):
                 "gain": number(tap["gain"], -4, 4, "arrival gain"),
             })
         keyed(taps, "at", "arrival sample")
-        responses.append({"output": identifier(row["output"]), "taps": sorted(taps, key=lambda t: t["at"])})
+        reliable = (read_reliable(row["reliable"], rate) if "reliable" in row
+                    else reliable_default(rate))
+        responses.append({"output": identifier(row["output"]),
+                          "taps": sorted(taps, key=lambda t: t["at"]),
+                          "reliable": reliable})
     rows = keyed(responses, "output", "response output")
     if rows.keys() != set(outputs):
         raise Invalid("a seat needs one response per declared output")

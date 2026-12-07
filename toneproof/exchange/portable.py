@@ -7,7 +7,7 @@ from zipfile import BadZipFile, ZipFile
 
 from toneproof.acoustics import render_wav
 from toneproof.calibration import drive
-from toneproof.exchange import read_table, synthesize
+from toneproof.exchange import read_table, synthesize, enforce_approved_band
 from toneproof.measurement import Invalid, integer, read_probes, record, identifier
 
 RELEASE_FILES = frozenset(("manifest.json", "table.json", "report.json", "observations.json", "seats.csv", "handover.html"))
@@ -66,11 +66,13 @@ def checked_release(blob):
     if not isinstance(notes, list) or type(manifest["records"]) is not int or manifest["records"] != len(notes):
         raise Invalid("the number of listening observations differs from the manifest")
     raw_report = load_json(files["report.json"], "report")
-    record(raw_report, "seats pass", "release report")
+    if not isinstance(raw_report, dict) or not {"seats", "pass"} <= set(raw_report):
+        raise Invalid("the release report requires seats and pass")
     if raw_report["pass"] is not True or not isinstance(raw_report["seats"], list) or not raw_report["seats"]:
         raise Invalid("the release report does not declare a passing result")
     for seat in raw_report["seats"]:
-        record(seat, "id points pass", "report seat")
+        if not isinstance(seat, dict) or not {"id", "points", "pass"} <= set(seat):
+            raise Invalid("release report seat requires id, points and pass")
         identifier(seat["id"])
         if seat["pass"] is not True or not isinstance(seat["points"], list) or not seat["points"]:
             raise Invalid("the release contains a seat that did not pass")
@@ -97,6 +99,7 @@ def offline_signal(raw):
     record(raw, "table probes output", "offline playback request")
     table = read_table(raw["table"])
     sequences = read_probes(raw["probes"], table["rate"])
+    enforce_approved_band(table, sequences)
     if raw["output"] is None:
         return synthesize(table, sequences)
     chosen = identifier(raw["output"])
@@ -110,6 +113,7 @@ def offline_signal(raw):
 
 def probe_workbook(raw, table):
     source = read_probes(raw, table["rate"])
+    enforce_approved_band(table, source)
     rows = []
     frame = 0
     for probe in source:

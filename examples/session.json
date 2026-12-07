@@ -29,6 +29,10 @@
       "responses": [
         {
           "output": "left",
+          "reliable": [
+            20,
+            3999
+          ],
           "taps": [
             {
               "at": 8,
@@ -38,6 +42,10 @@
         },
         {
           "output": "right",
+          "reliable": [
+            20,
+            3999
+          ],
           "taps": [
             {
               "at": 4,
@@ -51,6 +59,10 @@
         },
         {
           "output": "fill",
+          "reliable": [
+            20,
+            3999
+          ],
           "taps": [
             {
               "at": 12,
@@ -85,6 +97,10 @@
       "responses": [
         {
           "output": "left",
+          "reliable": [
+            20,
+            3999
+          ],
           "taps": [
             {
               "at": 8,
@@ -94,6 +110,10 @@
         },
         {
           "output": "right",
+          "reliable": [
+            20,
+            3999
+          ],
           "taps": [
             {
               "at": 4,
@@ -107,6 +127,10 @@
         },
         {
           "output": "fill",
+          "reliable": [
+            20,
+            3999
+          ],
           "taps": [
             {
               "at": 12,

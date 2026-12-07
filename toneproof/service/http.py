@@ -5,18 +5,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
 import sqlite3
+from urllib.parse import parse_qs, urlsplit
 
 from toneproof.audition import evaluation, preview
 from toneproof.calibration import read_plan
-from toneproof.exchange import make_table
-from toneproof.measurement import Invalid, read_session
+from toneproof.exchange import LimitedGate, build_limited_table, make_table
+from toneproof.measurement import Invalid, read_band_request, read_band_text, read_session
 from toneproof.service.desk import route_desk
 from toneproof.service.listening import ListeningLog
-from toneproof.service.store import Conflict, Missing, Store, encode
+from toneproof.service.store import Conflict, Missing, Store, band_key, encode
 
 
 SESSION_PATH = re.compile(r"/sessions/([a-z][a-z0-9-]{0,31})(?:/revisions(?:/([1-9][0-9]{0,18})(/.*)?)?)?")
 AUDIO_PATH = re.compile(r"/seats/([a-z][a-z0-9-]{0,31})/(actual|reference)[.]wav")
+LIMITED_ACTIONS = frozenset(("/limited-table", "/limited", "/limited-release", "/release-limited"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,12 +81,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def revision_route(self, method, action, session, number, plan, table):
         if method == "POST" and action == "/release":
+            payload = self.read_optional_json()
+            if isinstance(payload, dict) and ("band" in payload or "approved_band" in payload):
+                return self.limited_table_response(session, number, plan, payload, envelope=True)
             if table is None:
                 report = evaluation(session, plan)
+                if report["gaps"]:
+                    return self.send_json(409, {
+                        "error": "measurement coverage gap: an enabled terminal has no reliable capture at a probe",
+                        "report": report,
+                    })
                 if not report["pass"]:
                     return self.send_json(409, {"error": "reference mismatch", "report": report})
                 self.server.store.release(session["id"], number, make_table(session, number, plan))
             return self.send_json(200, {"revision": number, "released": True})
+        if method == "POST" and action in LIMITED_ACTIONS:
+            return self.limited_table_response(session, number, plan, self.read_optional_json())
+        if method == "GET" and action in LIMITED_ACTIONS:
+            band = self.band_query(session["rate"])
+            body = self.server.store.limited_table(session["id"], number, band_key(band))
+            if body is None:
+                raise Conflict("issue this limited table before downloading it")
+            return self.send_bytes(200, "application/json", body.encode("utf-8"))
         if method != "GET":
             raise Missing("route does not exist")
         if action is None:
@@ -103,6 +121,31 @@ class Handler(BaseHTTPRequestHandler):
             raise Missing("seat does not exist")
         return self.send_bytes(200, "audio/wav", preview(session, plan, seat_id, signal))
 
+    def limited_table_response(self, session, number, plan, payload, envelope=False):
+        band = read_band_request(payload, session["rate"])
+        key = band_key(band)
+        body = self.server.store.limited_table(session["id"], number, key)
+        if body is None:
+            try:
+                table, _report = build_limited_table(session, number, plan, band)
+            except LimitedGate as gate:
+                return self.send_json(409, {
+                    "error": str(gate), "band": band,
+                    "report": gate.report, "blockers": gate.blockers,
+                })
+            body = encode(table)
+            self.server.store.add_limited_table(session["id"], number, key, body)
+        if envelope:
+            return self.send_json(200, {"revision": number, "released": True,
+                                        "limited_band": band, "table": json.loads(body)})
+        return self.send_bytes(200, "application/json", body.encode("utf-8"))
+
+    def band_query(self, rate):
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=4)
+        if set(query) != {"band"} or len(query["band"]) != 1:
+            raise Invalid("limited table download needs exactly one ?band=lower-upper query")
+        return read_band_text(query["band"][0], rate)
+
     def read_json(self):
         raw_length = self.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]{1,7}", raw_length) or not 1 <= int(raw_length) <= 1048576:
@@ -112,6 +155,12 @@ class Handler(BaseHTTPRequestHandler):
             raise Invalid("incomplete body")
         return json.loads(data.decode("utf-8"), object_pairs_hook=without_duplicates,
                           parse_int=parse_integer)
+
+    def read_optional_json(self):
+        length = self.headers.get("Content-Length", "")
+        if length == "" or length == "0":
+            return {}
+        return self.read_json()
 
     def send_json(self, status, body):
         self.send_bytes(status, "application/json", encode(body).encode("utf-8"))

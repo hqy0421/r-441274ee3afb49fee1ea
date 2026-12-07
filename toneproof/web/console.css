@@ -129,6 +129,15 @@ tbody tr:nth-child(even) { background: #f4f4e8; }
 .active-cell { box-shadow: inset 0 0 0 2px #478575; }
 button.pass-cell { background: #e9f1e5; border-color: #b6d1b7; }
 button.fail-cell { background: #f4e6df; color: #863b2f; border-color: #d3a298; }
+button.gap-cell {
+  background: #f6e7c8;
+  color: #74501a;
+  border-color: #d4ad63;
+  font-weight: 650;
+}
+button.gap-cell:not(:disabled):hover { background: #f0dcae; border-color: #b98a3c; }
+button.gap-cell.active-cell { box-shadow: inset 0 0 0 2px #b07a2c; }
+.tag.limited { color: #74501a; background: #f3e4c2; border: 1px solid #d9b878; }
 .tag { display: inline-block; background: #dfe9e1; padding: 3px 7px; border-radius: 6px; white-space: nowrap; }
 .tag.ok { color: #1e5e50; background: #dcebe2; }
 .tag.bad { color: #873e2d; background: #f6e6df; }

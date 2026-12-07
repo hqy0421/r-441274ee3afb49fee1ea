@@ -63,16 +63,35 @@ def note_rows(notes):
         yield (row["id"], row["created"], row["kind"], row["seat"], row["hz"], row["author"], row["text"], stop)
 
 
+def reliable_rows(session):
+    for seat in session["seats"]:
+        for response in seat["responses"]:
+            band = response.get("reliable") or [20, session["rate"] // 2]
+            yield (seat["id"], response["output"], f"{band[0]}–{band[1]}")
+
+
+def gap_rows(report):
+    for gap in report.get("gaps", []):
+        yield (gap["seat"], gap["hz"], gap["output"],
+               f"{gap['reliable'][0]}–{gap['reliable'][1]}", "启用但缺可靠采集，需补测")
+
+
 def evaluation_sheet(session, plan, revision, released, report, notes):
     sid = session["id"]
     status = "已发布" if released else "工作草稿"
     summary = report_summary(report)
     intro = (f"<p>测量 {label(sid)} · 修订 {revision} · {status} · {session['rate']} Hz。</p>"
-             f"<p>核对 {summary['count']} 个席位探针，其中 {len(summary['outliers'])} 个超限。</p>")
+             f"<p>核对 {summary['count']} 个席位探针，其中 {len(summary['outliers'])} 个超限、"
+             f"{summary['gap_count']} 个启用端子探针落在缺测范围。</p>")
     body = grid(("端子", "新增样本", "新增 ms", "极性", "启用区间 Hz", "实际开通的探针"), channel_rows(session, plan))
+    bands = grid(("席位", "端子", "本席本端子可靠频带 Hz"), reliable_rows(session))
+    gaps = grid(("席位", "探针 Hz", "端子", "可靠频带 Hz", "处理"), gap_rows(report), ) if summary["gap_count"] else \
+        "<p>所有在探针上启用的端子均有本席本端子的可靠频带覆盖；探针上静音的端子无需补测。</p>"
     coverage = grid(("席位", "频率 Hz", "实际幅值", "参考幅值", "误差", "容限", "结论"), read_rows(session, report))
     log = grid(("序号", "UTC 时间", "类别", "席位", "频率 Hz", "记录者", "说明", "状态"), note_rows(notes))
     return sheet(f"{sid} · 校音交接第 {revision} 稿", intro + "<h2>端子设置</h2>" + body +
+                 "<h2>每席每端子可靠频带（不得借用其他端子采集）</h2>" + bands +
+                 "<h2>缺测与补测</h2>" + gaps +
                  "<h2>席位达标核对</h2>" + coverage + "<h2>现场笔记</h2>" + log +
                  "<p class=signed>设备复核 ____________________　　现场交接 ____________________</p>")
 
@@ -115,10 +134,13 @@ def console_archive(session, plan, revision, released_table, notes):
 def measurement_sheet(session, view):
     stats = view["counts"]
     note = (f"<p>{label(session['id'])} · {view['rate']} Hz · {len(view['seats'])} 席 · "
-            f"{len(view['outputs'])} 端子。全部 {stats['cells']} 对中有 {stats['silent']} 对没有非零实测脉冲。</p>")
-    rows = ((item["seat"], item["output"], item["taps"], item["first"],
+            f"{len(view['outputs'])} 端子。全部 {stats['cells']} 对中有 {stats['silent']} 对没有非零实测脉冲。</p>"
+            "<p>可靠频带按每席每端子的原始采集分别记录；某只箱只采到低频时，高频记为缺测而不是零。</p>")
+    rows = ((item["seat"], item["output"], f"{item.get('reliable', [20, view['rate'] // 2])[0]}–"
+             f"{item.get('reliable', [20, view['rate'] // 2])[1]}", item["taps"], item["first"],
              item["last"], round(item["energy"], 6), item["peak"]) for item in view["matrix"])
     probes = ((row["hz"], row["cycles"], row["frames"], round(row["ms"], 4), row["level"]) for row in view["probes"])
     return sheet(f"{session['id']} · 采集验收单", note + "<h2>探针长度</h2>" +
                  grid(("频率 Hz", "周期", "样本", "时间 ms", "播放电平"), probes) +
-                 "<h2>席位与端子实测</h2>" + grid(("席位", "端子", "脉冲数", "最早样本", "最后样本", "平方和", "带符号峰值"), rows))
+                 "<h2>席位与端子实测（含本单元可靠频带）</h2>" +
+                 grid(("席位", "端子", "可靠频带 Hz", "脉冲数", "最早样本", "最后样本", "平方和", "带符号峰值"), rows))
